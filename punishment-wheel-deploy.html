@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Fantasy Football Punishment Wheel</title>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useRef } = React;
+
+        const FantasyPunishmentWheel = () => {
+            const [isSpinning, setIsSpinning] = useState(false);
+            const [selectedPunishment, setSelectedPunishment] = useState('');
+            const [rotation, setRotation] = useState(0);
+            const [customPunishments, setCustomPunishments] = useState([]);
+            const [newPunishment, setNewPunishment] = useState('');
+            const [punishmentHistory, setPunishmentHistory] = useState([]);
+            const [isGeneratingAI, setIsGeneratingAI] = useState(false);
+            const [aiSuggestions, setAiSuggestions] = useState([]);
+            const wheelRef = useRef(null);
+
+            const basePunishments = [
+                "Jump in a natural body of water",
+                "Attend any religious service this week",
+                "Go to a movie theater alone, sit front row",
+                "Eat at a restaurant alone, ask server for photo",
+                "Visit a local tourist attraction alone",
+                "Go to karaoke alone and perform",
+                "Take Uber to random address, walk home",
+                "Wear rival team's jersey to sports bar",
+                "Attend a fitness class you've never done",
+                "Send written apology to each league member",
+                "Order only dessert at a fancy restaurant",
+                "Ask for bookstore's 'most embarrassing' book"
+            ];
+
+            const allPunishments = [...basePunishments, ...customPunishments];
+
+            const colors = [
+                'bg-red-500', 'bg-blue-500', 'bg-green-500', 'bg-yellow-500',
+                'bg-purple-500', 'bg-pink-500', 'bg-indigo-500', 'bg-orange-500',
+                'bg-teal-500', 'bg-cyan-500', 'bg-lime-500', 'bg-amber-500',
+                'bg-rose-500', 'bg-violet-500', 'bg-emerald-500', 'bg-sky-500',
+                'bg-gray-500', 'bg-red-400', 'bg-blue-400', 'bg-green-400'
+            ];
+
+            const addCustomPunishment = () => {
+                if (newPunishment.trim() && !allPunishments.includes(newPunishment.trim())) {
+                    setCustomPunishments([...customPunishments, newPunishment.trim()]);
+                    setNewPunishment('');
+                }
+            };
+
+            const removePunishment = (punishment) => {
+                if (customPunishments.includes(punishment)) {
+                    setCustomPunishments(customPunishments.filter(p => p !== punishment));
+                }
+            };
+
+            const markAsUnwanted = (punishment) => {
+                setPunishmentHistory(punishmentHistory.map(item => 
+                    item.punishment === punishment 
+                        ? {...item, unwanted: !item.unwanted}
+                        : item
+                ));
+            };
+
+            const getToken = () => {
+                const hashParams = new URLSearchParams(window.location.hash.substring(1));
+                return hashParams.get("token");
+            };
+
+            const generateAIPunishments = async () => {
+                if (isGeneratingAI) return;
+                
+                setIsGeneratingAI(true);
+                setAiSuggestions([]);
+                
+                try {
+                    const unwantedList = punishmentHistory
+                        .filter(item => item.unwanted)
+                        .map(item => item.punishment)
+                        .join(', ');
+                    
+                    const prompt = `Generate 3 creative fantasy football punishment ideas for friends. These should be:
+                    - Memorable adventures that create stories
+                    - Effort-based but realistic to complete
+                    - Fun embarrassment, not career-damaging
+                    - Completed on weekends/evenings
+                    
+                    ${unwantedList ? `Avoid these types: ${unwantedList}` : ''}
+                    
+                    Examples of good punishments: "Jump in natural body of water", "Go to karaoke alone", "Wear rival jersey to sports bar"
+                    
+                    Return exactly 3 punishments, one per line, no numbers or bullets.`;
+
+                    const headers = {
+                        "Content-Type": "application/json",
+                        "Redirect": window.location.pathname + window.location.search,
+                    };
+
+                    // Add Authorization header if we have a token
+                    const token = getToken();
+                    if (token) {
+                        headers["Authorization"] = token;
+                    }
+
+                    const response = await fetch('https://api.peerwave.ai/api/chat/stream', {
+                        method: 'POST',
+                        headers,
+                        body: JSON.stringify({
+                            model: 'fastest',
+                            messages: [
+                                {
+                                    role: 'user',
+                                    content: prompt
+                                }
+                            ]
+                        })
+                    });
+
+                    if (!response.ok) {
+                        // Handle 402 (Payment Required) or other auth-related status codes
+                        const location = response.headers.get("Location");
+                        if (location) {
+                            // Redirect to Peerwave auth
+                            window.location.href = location;
+                            throw new Error("Redirecting to Peerwave auth");
+                        }
+                        throw new Error(`Failed to generate punishments: ${response.status}`);
+                    }
+
+                    // Handle streaming response
+                    let aiResponse = '';
+                    if (response.body) {
+                        const reader = response.body.getReader();
+                        const decoder = new TextDecoder();
+                        try {
+                            let loopDone = false;
+                            while (!loopDone) {
+                                const { done, value } = await reader.read();
+                                if (done) {
+                                    loopDone = true;
+                                    break;
+                                }
+                                const chunk = decoder.decode(value, { stream: true });
+                                const lines = chunk.split("\n");
+                                for (const line of lines) {
+                                    const cleaned = line.trim();
+                                    if (cleaned === "") {
+                                        continue;
+                                    }
+                                    try {
+                                        const parsedLine = JSON.parse(cleaned);
+                                        const content = parsedLine?.message?.content;
+                                        if (content) {
+                                            aiResponse += content;
+                                        }
+                                    } catch {
+                                        // Skip invalid JSON lines
+                                        continue;
+                                    }
+                                }
+                            }
+                        } finally {
+                            reader.releaseLock();
+                        }
+                    }
+                    
+                    const suggestions = aiResponse
+                        .split('\n')
+                        .map(line => line.trim())
+                        .filter(line => line.length > 0)
+                        .slice(0, 3);
+                    
+                    setAiSuggestions(suggestions);
+                    
+                } catch (error) {
+                    console.error('AI generation failed:', error);
+                    if (error.message?.includes('Redirecting')) {
+                        setAiSuggestions(['Redirecting to Peerwave for authentication...']);
+                    } else {
+                        setAiSuggestions(['AI generation failed - try again!']);
+                    }
+                } finally {
+                    setIsGeneratingAI(false);
+                }
+            };
+
+            const addAISuggestion = (suggestion) => {
+                if (!allPunishments.includes(suggestion)) {
+                    setCustomPunishments([...customPunishments, suggestion]);
+                }
+                setAiSuggestions(aiSuggestions.filter(s => s !== suggestion));
+            };
+
+            const spinWheel = () => {
+                if (isSpinning) return;
+                
+                setIsSpinning(true);
+                setSelectedPunishment('');
+                
+                const spins = Math.random() * 2 + 3;
+                const finalRotation = rotation + spins * 360;
+                
+                setRotation(finalRotation);
+                
+                setTimeout(() => {
+                    const normalizedRotation = finalRotation % 360;
+                    const segmentAngle = 360 / allPunishments.length;
+                    const adjustedRotation = (360 - normalizedRotation + (segmentAngle / 2)) % 360;
+                    const selectedIndex = Math.floor(adjustedRotation / segmentAngle);
+                    
+                    const selectedPunishmentText = allPunishments[selectedIndex];
+                    setSelectedPunishment(selectedPunishmentText);
+                    
+                    const newHistoryItem = {
+                        punishment: selectedPunishmentText,
+                        date: new Date().toLocaleDateString(),
+                        unwanted: false
+                    };
+                    setPunishmentHistory(prev => [newHistoryItem, ...prev.slice(0, 2)]);
+                    
+                    setIsSpinning(false);
+                }, 3000);
+            };
+
+            const resetWheel = () => {
+                setSelectedPunishment('');
+                setRotation(0);
+                setIsSpinning(false);
+            };
+
+            return (
+                <div className="min-h-screen bg-gradient-to-br from-green-900 to-green-700 flex flex-col items-center justify-center p-8">
+                    <div className="text-center mb-8">
+                        <h1 className="text-5xl font-bold text-white mb-4 drop-shadow-lg">
+                            🏈 FANTASY FOOTBALL 🏈
+                        </h1>
+                        <h2 className="text-3xl font-bold text-yellow-300 mb-2 drop-shadow-lg">
+                            WHEEL OF PUNISHMENTS
+                        </h2>
+                        <p className="text-white text-lg opacity-90">
+                            For this week's lowest scoring manager...
+                        </p>
+                    </div>
+
+                    <div className="relative mb-8">
+                        <div className="absolute top-0 left-1/2 transform -translate-x-1/2 -translate-y-2 z-10">
+                            <div className="w-0 h-0 border-l-[20px] border-r-[20px] border-b-[30px] border-l-transparent border-r-transparent border-b-red-600 drop-shadow-lg"></div>
+                        </div>
+                        
+                        <div className="relative">
+                            <div 
+                                ref={wheelRef}
+                                className="w-96 h-96 rounded-full border-8 border-yellow-400 shadow-2xl relative overflow-hidden"
+                                style={{
+                                    transform: `rotate(${rotation}deg)`,
+                                    transition: isSpinning ? 'transform 3s cubic-bezier(0.25, 0.46, 0.45, 0.94)' : 'none'
+                                }}
+                            >
+                                {allPunishments.map((punishment, index) => {
+                                    const angle = (360 / allPunishments.length) * index;
+                                    const nextAngle = (360 / allPunishments.length) * (index + 1);
+                                    const midAngle = (angle + nextAngle) / 2;
+                                    
+                                    return (
+                                        <div
+                                            key={index}
+                                            className={`absolute w-full h-full ${colors[index]} opacity-90`}
+                                            style={{
+                                                clipPath: `polygon(50% 50%, 
+                                                    ${50 + 50 * Math.cos((angle - 90) * Math.PI / 180)}% ${50 + 50 * Math.sin((angle - 90) * Math.PI / 180)}%, 
+                                                    ${50 + 50 * Math.cos((nextAngle - 90) * Math.PI / 180)}% ${50 + 50 * Math.sin((nextAngle - 90) * Math.PI / 180)}%)`
+                                            }}
+                                        >
+                                            <div 
+                                                className="absolute text-4xl p-2 w-32 text-center"
+                                                style={{
+                                                    left: '50%',
+                                                    top: '25%',
+                                                    transform: `translate(-50%, 0) rotate(${midAngle}deg)`,
+                                                    transformOrigin: '50% 120px'
+                                                }}
+                                            >
+                                                🍕
+                                            </div>
+                                        </div>
+                                    );
+                                })}
+                                
+                                <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-16 h-16 bg-yellow-400 rounded-full border-4 border-white shadow-lg flex items-center justify-center">
+                                    <span className="text-2xl">🏈</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <button
+                        onClick={spinWheel}
+                        disabled={isSpinning}
+                        className={`px-12 py-4 text-xl font-bold rounded-full shadow-lg transform transition-all duration-200 ${
+                            isSpinning 
+                                ? 'bg-gray-400 text-gray-600 cursor-not-allowed scale-95' 
+                                : 'bg-red-600 hover:bg-red-700 text-white hover:scale-105 active:scale-95'
+                        }`}
+                    >
+                        {isSpinning ? 'SPINNING...' : 'SPIN THE WHEEL!'}
+                    </button>
+
+                    {selectedPunishment && !isSpinning && (
+                        <button
+                            onClick={resetWheel}
+                            className="mt-4 px-6 py-2 text-sm font-medium bg-gray-600 hover:bg-gray-700 text-white rounded-full transition-all duration-200"
+                        >
+                            Reset Wheel
+                        </button>
+                    )}
+
+                    {selectedPunishment && !isSpinning && (
+                        <div className="mt-8 max-w-2xl">
+                            <div className="bg-white rounded-lg shadow-2xl p-8 border-4 border-red-600">
+                                <h3 className="text-2xl font-bold text-red-600 mb-4 text-center">
+                                    🎯 YOUR PUNISHMENT 🎯
+                                </h3>
+                                <div className="text-lg font-medium text-gray-800 text-center mb-4 p-4 bg-yellow-100 rounded-lg border-2 border-yellow-400">
+                                    {selectedPunishment}
+                                </div>
+                                <p className="text-sm text-gray-600 text-center italic">
+                                    You have until next Sunday to complete this punishment.<br/>
+                                    Proof required! 📸
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="mt-8 max-w-2xl w-full">
+                        <div className="bg-white rounded-lg shadow-xl p-6 border-2 border-blue-400">
+                            <h3 className="text-xl font-bold text-blue-600 mb-4 text-center">
+                                Add Custom Punishment
+                            </h3>
+                            <div className="flex gap-2 mb-4">
+                                <input
+                                    type="text"
+                                    value={newPunishment}
+                                    onChange={(e) => setNewPunishment(e.target.value)}
+                                    onKeyPress={(e) => e.key === 'Enter' && addCustomPunishment()}
+                                    placeholder="Enter a new punishment..."
+                                    className="flex-1 px-4 py-2 border-2 border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
+                                />
+                                <button
+                                    onClick={addCustomPunishment}
+                                    className="px-6 py-2 bg-blue-600 text-white font-medium rounded-lg hover:bg-blue-700 transition-colors"
+                                >
+                                    Add
+                                </button>
+                            </div>
+                            
+                            <div className="mb-4 p-4 bg-gradient-to-r from-purple-50 to-pink-50 rounded-lg border-2 border-purple-200">
+                                <div className="flex justify-between items-center mb-3">
+                                    <h4 className="font-bold text-purple-700">🤖 AI Punishment Generator</h4>
+                                    <button
+                                        onClick={generateAIPunishments}
+                                        disabled={isGeneratingAI}
+                                        className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
+                                            isGeneratingAI 
+                                                ? 'bg-gray-400 text-gray-600 cursor-not-allowed' 
+                                                : 'bg-purple-600 hover:bg-purple-700 text-white'
+                                        }`}
+                                    >
+                                        {isGeneratingAI ? 'Generating...' : 'Generate Ideas'}
+                                    </button>
+                                </div>
+                                
+                                {aiSuggestions.length > 0 && (
+                                    <div className="space-y-2">
+                                        <p className="text-sm text-purple-600 font-medium">AI Suggestions:</p>
+                                        {aiSuggestions.map((suggestion, index) => (
+                                            <div key={index} className="flex justify-between items-center bg-white px-3 py-2 rounded border border-purple-200">
+                                                <span className="text-sm text-gray-800 flex-1 mr-3">{suggestion}</span>
+                                                {!suggestion.includes('failed') && (
+                                                    <button
+                                                        onClick={() => addAISuggestion(suggestion)}
+                                                        className="px-3 py-1 bg-green-600 text-white text-xs font-medium rounded hover:bg-green-700 transition-colors"
+                                                    >
+                                                        + Add
+                                                    </button>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                                
+                                <p className="text-xs text-purple-500 mt-2 italic">
+                                    AI learns from your "Don't Want" feedback to suggest better punishments!
+                                </p>
+                            </div>
+                            
+                            {customPunishments.length > 0 && (
+                                <div className="mt-4">
+                                    <h4 className="text-sm font-medium text-gray-600 mb-2">Custom Punishments:</h4>
+                                    <div className="space-y-2">
+                                        {customPunishments.map((punishment, index) => (
+                                            <div key={index} className="flex justify-between items-center bg-blue-50 px-3 py-2 rounded border">
+                                                <span className="text-sm text-gray-800">{punishment}</span>
+                                                <button
+                                                    onClick={() => removePunishment(punishment)}
+                                                    className="text-red-600 hover:text-red-800 font-bold text-sm"
+                                                >
+                                                    ✕
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {punishmentHistory.length > 0 && (
+                        <div className="mt-8 max-w-2xl w-full">
+                            <div className="bg-white rounded-lg shadow-xl p-6 border-2 border-purple-400">
+                                <h3 className="text-xl font-bold text-purple-600 mb-4 text-center">
+                                    Recent Punishment History
+                                </h3>
+                                <div className="space-y-3">
+                                    {punishmentHistory.map((item, index) => (
+                                        <div 
+                                            key={index} 
+                                            className={`p-4 rounded-lg border-2 ${
+                                                item.unwanted 
+                                                    ? 'bg-red-50 border-red-300' 
+                                                    : 'bg-gray-50 border-gray-300'
+                                            }`}
+                                        >
+                                            <div className="flex justify-between items-start">
+                                                <div className="flex-1">
+                                                    <span className={`font-medium ${item.unwanted ? 'text-red-800 line-through' : 'text-gray-800'}`}>
+                                                        {item.punishment}
+                                                    </span>
+                                                    <div className="text-xs text-gray-500 mt-1">{item.date}</div>
+                                                </div>
+                                                <button
+                                                    onClick={() => markAsUnwanted(item.punishment)}
+                                                    className={`ml-3 px-3 py-1 text-xs font-medium rounded transition-colors ${
+                                                        item.unwanted
+                                                            ? 'bg-green-600 text-white hover:bg-green-700'
+                                                            : 'bg-red-600 text-white hover:bg-red-700'
+                                                    }`}
+                                                >
+                                                    {item.unwanted ? '✓ Restore' : '✕ Don\'t Want'}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                                <p className="text-xs text-gray-500 text-center mt-4 italic">
+                                    Mark punishments you don't want to help improve the wheel!
+                                </p>
+                            </div>
+                        </div>
+                    )}
+
+                    <div className="mt-8 text-center">
+                        <p className="text-white opacity-75 text-sm">
+                            May the fantasy football gods have mercy on your soul 🙏
+                        </p>
+                        <p className="text-yellow-300 opacity-90 text-xs mt-2">
+                            Powered by Peerwave AI 🤖
+                        </p>
+                    </div>
+                </div>
+            );
+        };
+
+        ReactDOM.render(<FantasyPunishmentWheel />, document.getElementById('root'));
+    </script>
+</body>
+</html>
